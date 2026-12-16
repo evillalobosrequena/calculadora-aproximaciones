@@ -1,10 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#111418"/>
-  <g fill="#e8b931">
-    <rect x="96" y="196" width="36" height="120" rx="8"/>
-    <rect x="140" y="156" width="40" height="200" rx="8"/>
-    <rect x="180" y="242" width="152" height="28" rx="6"/>
-    <rect x="332" y="156" width="40" height="200" rx="8"/>
-    <rect x="380" y="196" width="36" height="120" rx="8"/>
-  </g>
+  <rect width="512" height="512" rx="112" fill="#000"/>
+  <!-- barra -->
+  <rect x="64" y="244" width="384" height="24" rx="12" fill="#3a3a3c"/>
+  <!-- discos: sentadilla (rojo), banca (verde), peso muerto (cian) -->
+  <rect x="96"  y="196" width="34" height="120" rx="17" fill="#00e0ff"/>
+  <rect x="138" y="164" width="38" height="184" rx="19" fill="#a6ff00"/>
+  <rect x="184" y="132" width="42" height="248" rx="21" fill="#fa114f"/>
+  <rect x="286" y="132" width="42" height="248" rx="21" fill="#fa114f"/>
+  <rect x="336" y="164" width="38" height="184" rx="19" fill="#a6ff00"/>
+  <rect x="382" y="196" width="34" height="120" rx="17" fill="#00e0ff"/>
 </svg>

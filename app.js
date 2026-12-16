@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Constantes ================= */
-const APP_VERSION = 11; // igualar con CACHE en sw.js
+const APP_VERSION = 12; // igualar con CACHE en sw.js
 const STORE_KEY = 'aprox-v1';
 const BAR = 20;
 const STEP = 2.5;
