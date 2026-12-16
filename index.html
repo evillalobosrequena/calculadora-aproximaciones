@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Aproximaciones</title>
   <meta name="description" content="Calcula tus series de aproximación de powerlifting según tu 1RM y el RPE.">
-  <meta name="theme-color" content="#111418">
+  <meta name="theme-color" content="#000000">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -15,9 +15,10 @@
   <meta name="apple-mobile-web-app-title" content="Aproximaciones">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body data-lift="squat">
   <header class="top">
-    <h1>Aproximaciones</h1>
+    <div class="date" id="today"></div>
+    <h1 id="title">Aproximaciones</h1>
   </header>
 
   <main>
@@ -46,12 +47,10 @@
     </section>
 
     <section id="view-history" class="view" hidden>
-      <h2 class="section">Historial</h2>
       <div id="history"></div>
     </section>
 
     <section id="view-orm" class="view" hidden>
-      <h2 class="section">Tus 1RM</h2>
       <div id="orm"></div>
     </section>
   </main>

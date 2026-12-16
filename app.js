@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Constantes ================= */
-const APP_VERSION = 10; // igualar con CACHE en sw.js
+const APP_VERSION = 11; // igualar con CACHE en sw.js
 const STORE_KEY = 'aprox-v1';
 const BAR = 20;
 const STEP = 2.5;
@@ -254,6 +254,7 @@ function showView(v) {
     if (!el.hidden) { el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); }
   });
   if (v === 'calc') lastSig = ''; // al volver a Calcular, la lista entra animada
+  $('#title').textContent = { calc: 'Aproximaciones', history: 'Historial', orm: 'Tus 1RM' }[v];
   $$('.tab').forEach((el) => el.setAttribute('aria-selected', el.dataset.view === v));
   if (v === 'calc') renderCalc();
   if (v === 'history') renderHistory();
@@ -271,6 +272,7 @@ function renderCalc() {
   const s = state.last;
   $$('.seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.lift === s.lift));
   $('.seg').style.setProperty('--idx', Object.keys(LIFTS).indexOf(s.lift));
+  document.body.dataset.lift = s.lift; // color del movimiento
   $('#in-load').value = s.load;
   $('#in-reps').value = s.reps;
   $('#rpe-plan').innerHTML = rpeChips('plan', s.rpe);
@@ -335,9 +337,18 @@ function renderResult() {
     ${lastLoad ? `<p class="hint small">Toca una serie para marcarla como hecha. Ninguna aproximación debe cansarte.</p>` : ''}
 
     <div class="card target${animate ? ' in' : ''}" style="--i:${plan.length}">
-      <div class="t-label">Serie objetivo</div>
-      <div class="t-main">${fmt(W)} kg × ${R} <span class="muted">@ RPE ${fmt(s.rpe)}</span></div>
-      ${plan.length ? `<div class="t-rest">Descansa <b>${restFor(Math.max(W / orm, plan[plan.length - 1].pct))}</b> antes de esta serie</div>` : ''}
+      ${plan.length ? `<div class="ring-wrap">
+        <svg class="ring" viewBox="0 0 76 76" aria-hidden="true">
+          <circle class="track" cx="38" cy="38" r="${RING_R}"/>
+          <circle class="prog" cx="38" cy="38" r="${RING_R}" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C}"/>
+        </svg>
+        <div class="ring-label" id="ring-label">0/${plan.length}</div>
+      </div>` : ''}
+      <div class="t-body">
+        <div class="t-label">Serie objetivo</div>
+        <div class="t-main">${fmt(W)}<span class="unit-s"> kg</span> × ${R} <span class="muted">@ RPE ${fmt(s.rpe)}</span></div>
+        ${plan.length ? `<div class="t-rest">Descansa <b>${restFor(Math.max(W / orm, plan[plan.length - 1].pct))}</b> antes</div>` : ''}
+      </div>
     </div>
 
     <div class="card log">
@@ -354,6 +365,18 @@ function renderResult() {
       <div class="chips" id="rpe-real">${rpeChips('real', logDraft.rpe)}</div>
       <button type="button" class="primary" id="btn-log" ${logDraft.rpe == null ? 'disabled' : ''}>Guardar y aprender</button>
     </div>`;
+  requestAnimationFrame(updateRing);
+}
+
+/* Anillo de progreso: aproximaciones hechas / totales */
+const RING_R = 32, RING_C = +(2 * Math.PI * RING_R).toFixed(2);
+function updateRing() {
+  const prog = $('.ring .prog');
+  if (!prog) return;
+  const total = $$('.set').length;
+  const n = $$('.set.done').length;
+  prog.style.strokeDashoffset = RING_C * (1 - (total ? n / total : 0));
+  $('#ring-label').textContent = n === total && total ? '✓' : `${n}/${total}`;
 }
 
 function saveLog() {
@@ -408,7 +431,7 @@ function renderHistory() {
       const txt = Math.abs(b) < 0.25 ? 'Tus RPE coinciden con la tabla.'
         : b > 0 ? `Sueles sentir las series <b>${fmt(Math.abs(b))}</b> RPE más duras de lo que predecía.`
         : `Sueles sentir las series <b>${fmt(Math.abs(b))}</b> RPE más fáciles de lo que predecía.`;
-      summaries.push(`<li><b>${LIFTS[lift].name}</b>: e1RM ${fmt(half(m.e1rm))} kg. ${txt}<br><span class="muted">${curveText(m)}</span></li>`);
+      summaries.push(`<li><span class="tag ${lift}">${LIFTS[lift].short}</span> <b>${LIFTS[lift].name}</b>: e1RM ${fmt(half(m.e1rm))} kg. ${txt}<br><span class="muted">${curveText(m)}</span></li>`);
     }
   }
   const logs = [...state.logs].sort((a, b) => b.ts - a.ts);
@@ -423,7 +446,7 @@ function renderHistory() {
         const it = byId[l.id];
         const d = new Date(l.ts).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
         return `<li>
-          <div class="h-top"><span class="tag">${LIFTS[l.lift].short}</span> <b>${fmt(l.load)} kg × ${l.repsDone}</b>${l.repsDone !== l.reps ? ` <span class="muted">(de ${l.reps})</span>` : ''} @ RPE ${fmt(l.rpe)}</div>
+          <div class="h-top"><span class="tag ${l.lift}">${LIFTS[l.lift].short}</span> <b>${fmt(l.load)} kg × ${l.repsDone}</b>${l.repsDone !== l.reps ? ` <span class="muted">(de ${l.reps})</span>` : ''} @ RPE ${fmt(l.rpe)}</div>
           <div class="h-sub muted">${d} · plan RPE ${fmt(l.rpePlan)}${it ? ` · predicho ${fmt(half(it.pred))} · e1RM serie ${fmt(half(it.setE))} kg` : ' · anterior a tu último 1RM'}</div>
           <button class="del" data-del="${l.id}" aria-label="Borrar">✕</button>
         </li>`;
@@ -438,7 +461,7 @@ function renderOrm() {
     const L = state.lifts[k];
     const m = liftModel(k);
     const learned = m && Math.abs(m.e1rm - m.tested) >= 0.5;
-    return `<div class="card orm-card">
+    return `<div class="card orm-card ${k}">
       <label class="row"><span><b>${cfg.name}</b></span>
         <span class="unit"><input type="number" inputmode="decimal" step="2.5" min="0" data-orm="${k}" value="${L.orm ?? ''}" placeholder="—"> kg</span>
       </label>
@@ -509,7 +532,9 @@ function bind() {
       const i = +set.dataset.i;
       done.has(i) ? done.delete(i) : done.add(i);
       set.classList.remove('in');
-      set.classList.toggle('done');      return;
+      set.classList.toggle('done');
+      updateRing();
+      return;
     }
     const rd = e.target.closest('[data-rd]');
     if (rd) {
@@ -569,6 +594,7 @@ function bind() {
 }
 
 bind();
+$('#today').textContent = new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
 showView(Object.values(state.lifts).some((l) => l.orm) ? 'calc' : 'orm');
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
