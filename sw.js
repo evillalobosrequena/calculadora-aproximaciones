@@ -1,4 +1,4 @@
-const CACHE = 'aprox-v12'; // igualar con APP_VERSION en app.js
+const CACHE = 'aprox-v13'; // igualar con APP_VERSION en app.js
 const ASSETS = [
   './',
   './index.html',

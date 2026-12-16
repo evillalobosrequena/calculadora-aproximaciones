@@ -70,6 +70,23 @@
     </button>
   </nav>
 
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-panel" role="dialog" aria-label="Tarjeta para compartir">
+      <div class="sheet-head">
+        <button type="button" class="link" id="sh-close">Cerrar</button>
+        <b>Tarjeta</b>
+        <span></span>
+      </div>
+      <canvas id="card-cv" width="1080" height="1920"></canvas>
+      <div class="sh-types" id="sh-types"></div>
+      <div class="btns">
+        <label class="btn-file" id="sh-photo-lbl">Elegir foto<input type="file" id="sh-photo" accept="image/*" hidden></label>
+        <button type="button" id="sh-sticker">Sin fondo</button>
+      </div>
+      <button type="button" class="primary" id="sh-share">Compartir</button>
+    </div>
+  </div>
+
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>

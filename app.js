@@ -1,7 +1,7 @@
 'use strict';
 
 /* ================= Constantes ================= */
-const APP_VERSION = 12; // igualar con CACHE en sw.js
+const APP_VERSION = 13; // igualar con CACHE en sw.js
 const STORE_KEY = 'aprox-v1';
 const BAR = 20;
 const STEP = 2.5;
@@ -238,6 +238,7 @@ let currentView = 'calc';
 let lastSig = '', lastKind = '';
 let done = new Set();
 let logDraft = { repsDone: null, rpe: null };
+let lastSavedId = null; // serie recién guardada: muestra el botón de crear tarjeta
 
 function toast(msg) {
   const t = $('#toast');
@@ -351,6 +352,12 @@ function renderResult() {
       </div>
     </div>
 
+    ${lastSavedId && state.logs.some((l) => l.id === lastSavedId && l.lift === s.lift) ? `
+    <button type="button" class="share-cta in" data-share="${lastSavedId}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l4 4-1.4 1.4L13 6.8V15h-2V6.8L9.4 8.4 8 7zM5 11h3v2H6v6h12v-6h-2v-2h3a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/></svg>
+      Crear tarjeta para compartir
+    </button>` : ''}
+
     <div class="card log">
       <h3>¿Cómo ha ido?</h3>
       <label class="row">
@@ -401,6 +408,7 @@ function saveLog() {
   toast(`Guardado. e1RM ${fmt(half(before.e1rm))} → <b>${fmt(half(after.e1rm))} kg</b> (${delta >= 0 ? '+' : ''}${fmt(delta)})`);
   logDraft = { repsDone: null, rpe: null };
   done.clear();
+  lastSavedId = state.logs[state.logs.length - 1].id;
   renderResult();
   countUp($('#orm-badge b'), half(before.e1rm), half(after.e1rm));
 }
@@ -448,6 +456,7 @@ function renderHistory() {
         return `<li>
           <div class="h-top"><span class="tag ${l.lift}">${LIFTS[l.lift].short}</span> <b>${fmt(l.load)} kg × ${l.repsDone}</b>${l.repsDone !== l.reps ? ` <span class="muted">(de ${l.reps})</span>` : ''} @ RPE ${fmt(l.rpe)}</div>
           <div class="h-sub muted">${d} · plan RPE ${fmt(l.rpePlan)}${it ? ` · predicho ${fmt(half(it.pred))} · e1RM serie ${fmt(half(it.setE))} kg` : ' · anterior a tu último 1RM'}</div>
+          <button class="share-btn" data-share="${l.id}" aria-label="Crear tarjeta"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l4 4-1.4 1.4L13 6.8V15h-2V6.8L9.4 8.4 8 7zM5 11h3v2H6v6h12v-6h-2v-2h3a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/></svg></button>
           <button class="del" data-del="${l.id}" aria-label="Borrar">✕</button>
         </li>`;
       }).join('')}
@@ -489,6 +498,236 @@ function setOrm(lift, value) {
   save();
 }
 
+/* ================= Tarjeta para compartir =================
+   Imagen 1080×1920 (formato historia) dibujada en canvas: foto de fondo
+   opcional, números en blanco abajo y una línea como "recorrido".
+   La foto no se guarda ni sale del móvil salvo que la compartas. */
+const CARD_W = 1080, CARD_H = 1920, CARD_ACCENT = '#ff1f2e';
+const CARD_FONT = '-apple-system, "SF Pro Display", "Helvetica Neue", Roboto, "Segoe UI", Arial, sans-serif';
+let share = null; // { log, type, img, sticker }
+
+function cardData(log) {
+  const cfg = LIFTS[log.lift];
+  const m = liftModel(log.lift);
+  const k = m ? m.k : 1;
+  const L = state.lifts[log.lift];
+  const eOf = (l) => e1rmFrom(l.load, l.repsDone, l.rpe, k);
+  const prev = state.logs.filter((l) => l.lift === log.lift && l.repsDone >= 1 && l.ts < log.ts).sort((a, b) => a.ts - b.ts);
+  const ormThen = L.orm && L.since <= log.ts ? L.orm : 0;
+  const item = m ? m.items.find((i) => i.log.id === log.id) : null;
+  const e = eOf(log);
+
+  // Serie top: aproximaciones que tocaban para esa serie
+  const base = item ? item.before : (m ? m.e1rm : e);
+  const ladder = buildPlan(log.lift, log.load, log.reps, log.rpePlan ?? log.rpe, base).map((s) => s.load).concat(log.load);
+
+  // Récord: un single por encima de tu mejor single / 1RM, o un e1RM por encima del mejor
+  const single = log.repsDone === 1;
+  const valOf = (l) => single ? (l.repsDone === 1 ? l.load : 0) : eOf(l);
+  const prevBest = Math.max(ormThen, ...prev.map(valOf), 0);
+  const value = single ? log.load : e;
+  const pr = prevBest > 0 && value > prevBest + 0.25;
+  const prLine = [];
+  let run = ormThen;
+  if (run) prLine.push(run);
+  for (const l of prev) { const v = valOf(l); if (v > run + 0.25) { run = v; prLine.push(v); } }
+  prLine.push(value);
+
+  // Progreso del e1RM desde el último 1RM probado
+  let progress = null;
+  if (item) {
+    const idx = m.items.indexOf(item);
+    const pts = [m.tested, ...m.items.slice(0, idx + 1).map((i) => i.after)];
+    if (pts.length >= 3) {
+      const weeks = Math.max(1, Math.round((log.ts - (L.since || m.items[0].log.ts)) / 6048e5));
+      progress = { pts, gain: pts[pts.length - 1] - pts[0], weeks, sets: idx + 1, last: pts[pts.length - 1] };
+    }
+  }
+  return { log, cfg, e, ladder, pr, single, value, prevBest, prLine: prLine.slice(-6), progress };
+}
+
+function cardTypes(d) {
+  const t = [{ id: 'top', label: 'Serie' }];
+  if (d.pr) t.push({ id: 'pr', label: 'Récord' });
+  if (d.progress) t.push({ id: 'prog', label: 'Progreso' });
+  return t;
+}
+
+function cardBlocks(d, type) {
+  const name = d.cfg.name;
+  const kg = (v) => `${fmt(v)} kg`;
+  if (type === 'pr') return [
+    { k: 'kicker', text: 'NUEVO RÉCORD' },
+    { k: 'stat', label: `${name} · ${d.single ? '1RM' : 'e1RM'}`, value: kg(d.single ? d.value : half(d.value)), size: 190 },
+    { k: 'row', items: [
+      { label: 'Mejora', value: `+${fmt(half(d.value - d.prevBest))} kg` },
+      d.single ? { label: 'RPE', value: fmt(d.log.rpe) } : { label: 'Serie', value: `${fmt(d.log.load)}×${d.log.repsDone}` },
+    ] },
+    // con pocos récords previos, la línea muestra la evolución del e1RM
+    d.prLine.length >= 3 || !d.progress ? { k: 'line', pts: d.prLine, dots: true } : { k: 'line', pts: d.progress.pts },
+  ];
+  if (type === 'prog') {
+    const p = d.progress;
+    return [
+      { k: 'stat', label: `${name} · e1RM`, value: `${p.gain >= 0 ? '+' : '−'}${fmt(half(Math.abs(p.gain)))} kg`, size: 190 },
+      { k: 'caption', text: `en ${p.weeks} ${p.weeks === 1 ? 'semana' : 'semanas'}` },
+      { k: 'line', pts: p.pts },
+      { k: 'row', items: [{ label: 'Series', value: String(p.sets) }, { label: 'e1RM', value: kg(half(p.last)) }] },
+    ];
+  }
+  return [
+    { k: 'stat', label: name, value: `${fmt(d.log.load)} kg × ${d.log.repsDone}`, size: 130 },
+    { k: 'row', items: [{ label: 'RPE', value: fmt(d.log.rpe) }, { label: 'e1RM', value: kg(half(d.e)) }] },
+    { k: 'line', pts: d.ladder, step: true },
+    { k: 'caption', text: d.ladder.slice(0, -1).map(fmt).join(' · ') },
+  ];
+}
+
+const BLOCK_H = { kicker: 110, row: 170, line: 300, caption: 70 };
+const blockH = (b) => b.k === 'stat' ? 60 + b.size * 0.95 + 40 : BLOCK_H[b.k];
+
+function spacedText(c, text, x, y, spacing) {
+  const chars = [...text];
+  const w = chars.reduce((s, ch) => s + c.measureText(ch).width, 0) + spacing * (chars.length - 1);
+  let cx = x - w / 2;
+  c.textAlign = 'left';
+  for (const ch of chars) { c.fillText(ch, cx, y); cx += c.measureText(ch).width + spacing; }
+  c.textAlign = 'center';
+}
+
+function drawLine(c, b, y) {
+  const w = 620, h = 200, x0 = (CARD_W - w) / 2, y0 = y + 40;
+  const pts = b.pts;
+  const lo = Math.min(...pts), hi = Math.max(...pts), span = hi - lo || 1;
+  const P = pts.map((v, i) => [x0 + (pts.length > 1 ? i / (pts.length - 1) : 1) * w, y0 + h - (v - lo) / span * h]);
+  c.save();
+  c.strokeStyle = '#fff'; c.lineWidth = 9; c.lineJoin = 'round'; c.lineCap = 'round';
+  c.beginPath();
+  P.forEach(([x, yy], i) => {
+    if (!i) c.moveTo(x, yy);
+    else if (b.step) { c.lineTo(x, P[i - 1][1]); c.lineTo(x, yy); }
+    else c.lineTo(x, yy);
+  });
+  if (b.step) c.lineTo(P[P.length - 1][0] + 40, P[P.length - 1][1]);
+  c.stroke();
+  c.fillStyle = '#fff';
+  if (b.dots) P.slice(0, -1).forEach(([x, yy]) => { c.beginPath(); c.arc(x, yy, 10, 0, 7); c.fill(); });
+  const [lx, ly] = P[P.length - 1];
+  c.fillStyle = CARD_ACCENT;
+  c.beginPath(); c.arc(b.step ? lx + 40 : lx, ly, 17, 0, 7); c.fill();
+  c.restore();
+}
+
+function drawCard(cv, d, type, img, sticker) {
+  const c = cv.getContext('2d');
+  cv.width = CARD_W; cv.height = CARD_H;
+  c.clearRect(0, 0, CARD_W, CARD_H);
+  if (!sticker) {
+    if (img) {
+      const s = Math.max(CARD_W / img.naturalWidth, CARD_H / img.naturalHeight);
+      const w = img.naturalWidth * s, h = img.naturalHeight * s;
+      c.drawImage(img, (CARD_W - w) / 2, (CARD_H - h) / 2, w, h);
+    } else {
+      c.fillStyle = '#0c0c0d'; c.fillRect(0, 0, CARD_W, CARD_H);
+    }
+    // oscurece solo la mitad de abajo, donde va el texto
+    const g = c.createLinearGradient(0, CARD_H * 0.3, 0, CARD_H);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.5, 'rgba(0,0,0,.55)');
+    g.addColorStop(1, 'rgba(0,0,0,.85)');
+    c.fillStyle = g; c.fillRect(0, 0, CARD_W, CARD_H);
+  }
+  c.shadowColor = 'rgba(0,0,0,.45)';
+  c.shadowBlur = sticker ? 24 : 12;
+  c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+
+  const blocks = cardBlocks(d, type);
+  const total = blocks.reduce((s, b) => s + blockH(b), 0);
+  let y = sticker ? (CARD_H - total - 120) / 2 : CARD_H - 250 - total;
+  const cx = CARD_W / 2;
+  for (const b of blocks) {
+    if (b.k === 'kicker') {
+      // etiqueta roja tipo píldora: se lee sobre cualquier foto
+      c.font = `800 38px ${CARD_FONT}`;
+      const tw = [...b.text].reduce((s, ch) => s + c.measureText(ch).width, 0) + 8 * (b.text.length - 1);
+      const pw = tw + 64, ph = 72, px = cx - pw / 2, py = y;
+      c.shadowBlur = 0;
+      c.fillStyle = CARD_ACCENT;
+      c.beginPath(); c.roundRect ? c.roundRect(px, py, pw, ph, ph / 2) : c.rect(px, py, pw, ph); c.fill();
+      c.fillStyle = '#fff';
+      spacedText(c, b.text, cx, py + 50, 8);
+      c.shadowBlur = sticker ? 24 : 12;
+    } else if (b.k === 'stat') {
+      c.fillStyle = 'rgba(255,255,255,.85)'; c.font = `500 44px ${CARD_FONT}`;
+      c.fillText(b.label, cx, y + 45);
+      c.fillStyle = '#fff'; c.font = `700 ${b.size}px ${CARD_FONT}`;
+      let size = b.size;
+      while (c.measureText(b.value).width > CARD_W - 120 && size > 60) { size -= 6; c.font = `700 ${size}px ${CARD_FONT}`; }
+      c.fillText(b.value, cx, y + 60 + b.size * 0.82);
+    } else if (b.k === 'row') {
+      const colW = 340, x0 = cx - colW * (b.items.length - 1) / 2;
+      b.items.forEach((it, i) => {
+        const x = x0 + i * colW;
+        c.fillStyle = 'rgba(255,255,255,.85)'; c.font = `500 40px ${CARD_FONT}`;
+        c.fillText(it.label, x, y + 50);
+        c.fillStyle = '#fff'; c.font = `700 80px ${CARD_FONT}`;
+        c.fillText(it.value, x, y + 140);
+      });
+    } else if (b.k === 'line') {
+      c.shadowBlur = 0;
+      drawLine(c, b, y);
+      c.shadowBlur = sticker ? 24 : 12;
+    } else if (b.k === 'caption') {
+      c.fillStyle = 'rgba(255,255,255,.8)'; c.font = `500 38px ${CARD_FONT}`;
+      c.fillText(b.text, cx, y + 45);
+    }
+    y += blockH(b);
+  }
+  c.fillStyle = CARD_ACCENT; c.font = `800 46px ${CARD_FONT}`;
+  spacedText(c, 'APROX', cx, sticker ? y + 70 : CARD_H - 110, 16);
+}
+
+function openShare(id) {
+  const log = state.logs.find((l) => l.id === id);
+  if (!log) return;
+  const d = cardData(log);
+  share = { log, d, type: d.pr ? 'pr' : 'top', img: share && share.img, sticker: false };
+  $('#sheet').hidden = false;
+  document.body.classList.add('no-scroll');
+  renderShare();
+}
+function closeShare() {
+  $('#sheet').hidden = true;
+  document.body.classList.remove('no-scroll');
+}
+function renderShare() {
+  const types = cardTypes(share.d);
+  $('#sh-types').innerHTML = types.map((t) =>
+    `<button type="button" class="chip${t.id === share.type ? ' on' : ''}" data-ctype="${t.id}">${t.label}</button>`).join('');
+  $('#sh-sticker').classList.toggle('on', share.sticker);
+  $('#sh-photo-lbl').firstChild.textContent = share.img ? 'Cambiar foto' : 'Elegir foto';
+  const cv = $('#card-cv');
+  cv.classList.toggle('sticker', share.sticker);
+  drawCard(cv, share.d, share.type, share.img, share.sticker);
+}
+async function shareCard() {
+  const cv = $('#card-cv');
+  const png = share.sticker || !share.img;
+  const type = png ? 'image/png' : 'image/jpeg';
+  const blob = await new Promise((r) => cv.toBlob(r, type, 0.92));
+  const name = `aprox-${LIFTS[share.log.lift].short.toLowerCase()}-${new Date(share.log.ts).toISOString().slice(0, 10)}.${png ? 'png' : 'jpg'}`;
+  const file = new File([blob], name, { type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); } catch (e) { /* cancelado */ }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 /* ================= Eventos ================= */
 function bind() {
   $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
@@ -508,7 +747,7 @@ function bind() {
   const onInput = () => {
     state.last.load = $('#in-load').value;
     state.last.reps = $('#in-reps').value;
-    done.clear(); logDraft = { repsDone: null, rpe: null };
+    done.clear(); logDraft = { repsDone: null, rpe: null }; lastSavedId = null;
     save(); renderResult();
   };
   $('#in-load').addEventListener('input', onInput);
@@ -552,6 +791,14 @@ function bind() {
     }
     if (e.target.closest('#btn-log')) return saveLog();
 
+    const sh = e.target.closest('[data-share]');
+    if (sh) return openShare(sh.dataset.share);
+    if (e.target.closest('#sh-close') || e.target.id === 'sheet') return closeShare();
+    const ct = e.target.closest('[data-ctype]');
+    if (ct) { share.type = ct.dataset.ctype; return renderShare(); }
+    if (e.target.closest('#sh-sticker')) { share.sticker = !share.sticker; return renderShare(); }
+    if (e.target.closest('#sh-share')) return shareCard();
+
     const del = e.target.closest('[data-del]');
     if (del) {
       if (!confirm('¿Borrar esta serie? Se recalculará el e1RM.')) return;
@@ -581,6 +828,13 @@ function bind() {
     if (e.target.matches('[data-orm]')) {
       setOrm(e.target.dataset.orm, e.target.value);
       renderOrm();
+    }
+    if (e.target.id === 'sh-photo' && e.target.files[0]) {
+      const img = new Image();
+      img.onload = () => { share.img = img; share.sticker = false; renderShare(); };
+      img.onerror = () => toast('No se pudo abrir la foto');
+      img.src = URL.createObjectURL(e.target.files[0]);
+      e.target.value = '';
     }
     if (e.target.id === 'in-import' && e.target.files[0]) {
       e.target.files[0].text().then((txt) => {
